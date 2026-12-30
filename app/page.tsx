@@ -41,6 +41,8 @@ export default function Home() {
   const [audience, setAudience] = useState("General");
   const [headline, setHeadline] = useState("");
   const [body, setBody] = useState("");
+  const [subheadline, setSubheadline] = useState("");
+  const [cta, setCta] = useState("");
   const [editMode, setEditMode] = useState(false);
   const [progress, setProgress] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
@@ -76,6 +78,8 @@ export default function Home() {
       setTimeout(() => {
         setHeadline(data.headline);
         setBody(data.body);
+        setSubheadline(data.subheadline);
+        setCta(data.cta);
         setStep("result");
       }, 400);
     } catch (error) {

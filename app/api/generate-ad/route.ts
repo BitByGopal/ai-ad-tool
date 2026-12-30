@@ -47,22 +47,35 @@ Ad requirements:
 Generate a JSON response with exactly these fields:
 {
   "headline": "A punchy, attention-grabbing headline (max 10 words)",
+  "subheadline": "A supporting line (max 10 words)",
+  "cta": "Call to action button text (max 4 words)",
   "body": "Compelling ad body copy (2-3 sentences) tailored to the tone and audience"
 }
 
 Only respond with the JSON object, no other text.`;
 
-  const response = await ai.models.generateContent({
-    model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-    },
-  });
+  const generate = () =>
+    ai.models.generateContent({
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      contents: prompt,
+      config: { responseMimeType: "application/json" },
+    });
+
+  let response;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await generate();
+      break;
+    } catch (err) {
+      const busy = (err as { status?: number }).status === 503;
+      if (!busy || attempt === 3) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 1500));
+    }
+  }
 
   const text = response.text ?? "";
 
-  let adData: { headline: string; body: string };
+  let adData: { headline: string; subheadline: string; body: string; cta: string };
   try {
     adData = JSON.parse(text);
   } catch {
