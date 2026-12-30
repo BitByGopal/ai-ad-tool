@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata = {
   title: "AdForge AI — Turn Any URL Into a Professional Ad",
-  description: "AI-powered ad creation tool. Generate stream-ready video ads from any website URL in seconds.",
+  description: "AI-powered ad creation tool. Turn any website URL into a short video ad you can edit and download.",
 }
 
 export default function RootLayout({

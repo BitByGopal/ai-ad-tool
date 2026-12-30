@@ -1,304 +1,266 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ChangeEvent } from "react";
+import { drawFrame, loadImg, recordAd, W, H, type Ad, type Assets, type Look } from "./lib/video";
 
 const tones = ["Professional", "Casual", "Energetic", "Luxury", "Friendly"];
 const lengths = ["15 seconds", "30 seconds", "60 seconds"];
 const audiences = ["General", "Young Adults (18-25)", "Professionals", "Parents", "Seniors"];
-
-const sampleAds = [
-  {
-    headline: "Trusted Legal Excellence Since Day One",
-    subheadline: "Your Rights. Our Mission.",
-    body: "When it matters most, you need a law firm that fights for you. With years of proven expertise and hundreds of successful cases, we deliver results — not excuses.",
-    cta: "Get Free Consultation",
-    color: "#1a1a2e",
-    accent: "#e94560",
-  },
-  {
-    headline: "Justice Starts With One Call",
-    subheadline: "Expert Legal Help, Available Now.",
-    body: "Don't face legal challenges alone. Our experienced attorneys are ready 24/7 to protect your interests and fight for the outcome you deserve.",
-    cta: "Speak to a Lawyer Today",
-    color: "#0f3460",
-    accent: "#f5a623",
-  },
-  {
-    headline: "Your Case Deserves the Best",
-    subheadline: "Asafi Law Firm — Results That Speak.",
-    body: "From personal injury to business disputes, we bring unmatched dedication to every case. Real lawyers. Real results. Real justice.",
-    cta: "Book Your Free Case Review",
-    color: "#16213e",
-    accent: "#0f9b58",
-  },
+const baseLooks: (Look & { name: string })[] = [
+  { name: "Coral", bg: "#1a1a2e", accent: "#e94560" },
+  { name: "Amber", bg: "#0f3460", accent: "#f5a623" },
+  { name: "Green", bg: "#16213e", accent: "#0f9b58" },
 ];
+
+type Site = { url: string; title: string; themeColor: string; logo: string; images: string[]; words: number };
+
+const card: CSSProperties = { background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 18 };
+const label: CSSProperties = { fontWeight: 600, marginBottom: 12, fontSize: 15 };
+const input: CSSProperties = {
+  display: "block", width: "100%", background: "#ffffff10", border: "1px solid #ffffff25", borderRadius: 8,
+  padding: "10px 12px", color: "#fff", fontSize: 14, marginTop: 4, marginBottom: 12, boxSizing: "border-box",
+};
+const chip = (on: boolean, color = "#e94560"): CSSProperties => ({
+  background: on ? color : "#ffffff10", border: `1px solid ${on ? color : "#ffffff20"}`, borderRadius: 8,
+  padding: "8px 14px", color: "#fff", cursor: "pointer", fontSize: 13,
+});
 
 export default function Home() {
   const [url, setUrl] = useState("");
   const [step, setStep] = useState<"input" | "loading" | "result">("input");
-  const [activeAd, setActiveAd] = useState(0);
-  const [tone, setTone] = useState("Professional");
-  const [length, setLength] = useState("30 seconds");
-  const [audience, setAudience] = useState("General");
-  const [headline, setHeadline] = useState("");
-  const [body, setBody] = useState("");
-  const [subheadline, setSubheadline] = useState("");
-  const [cta, setCta] = useState("");
-  const [editMode, setEditMode] = useState(false);
+  const [error, setError] = useState("");
   const [progress, setProgress] = useState(0);
-  const [isMobile, setIsMobile] = useState(false);
+  const [tone, setTone] = useState("Professional");
+  const [length, setLength] = useState("15 seconds");
+  const [audience, setAudience] = useState("General");
+  const [ad, setAd] = useState<Ad | null>(null);
+  const [site, setSite] = useState<Site | null>(null);
+  const [assets, setAssets] = useState<Assets>({ logo: null, images: [] });
+  const [looks, setLooks] = useState(baseLooks);
+  const [look, setLook] = useState(0);
+  const [exporting, setExporting] = useState(-1);
+  const [madeWith, setMadeWith] = useState("");
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
+  const seconds = parseInt(length);
+  const host = site ? new URL(site.url).hostname.replace(/^www\./, "") : "";
+
+  // Live preview: plays the ad in a loop
   useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth < 768);
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
+    const ctx = canvasRef.current?.getContext("2d");
+    if (step !== "result" || !ad || !ctx || exporting >= 0) return;
+    const begin = performance.now();
+    let id = 0;
+    const tick = () => {
+      const t = (((performance.now() - begin) / 1000) % seconds) / seconds;
+      drawFrame(ctx, t, ad, assets, looks[look], host);
+      id = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(id);
+  }, [step, ad, assets, looks, look, seconds, host, exporting]);
 
   const handleGenerate = async () => {
-    if (!url) return;
+    if (!url.trim()) return setError("Please enter a website address.");
+    const before = step;
+    setError("");
     setStep("loading");
-    setProgress(0);
-
-    const progressSteps = [15, 35, 55, 75, 90];
-    progressSteps.forEach((p, i) => {
-      setTimeout(() => setProgress(p), i * 600);
-    });
-
+    setProgress(5);
+    const timer = setInterval(() => setProgress((p) => Math.min(92, p + 4)), 500);
     try {
-      const response = await fetch("/api/generate-ad",{
+      const res = await fetch("/api/generate-ad", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, tone, length, audience }),
       });
-
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "API error");
-
-      setProgress(100);
-      setTimeout(() => {
-        setHeadline(data.headline);
-        setBody(data.body);
-        setSubheadline(data.subheadline);
-        setCta(data.cta);
-        setStep("result");
-      }, 400);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : "Unknown error";
-      alert(`Error generating ad: ${msg}`);
-      setStep("input");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ad) throw new Error(data.error || "Something went wrong. Please try again.");
+      const next: Site = data.site;
+      const sameSite = before === "result" && site?.url === next.url;
+      if (!sameSite) {
+        const [logo, ...images] = await Promise.all([next.logo, ...next.images].map(loadImg));
+        setAssets({
+          logo: logo ?? null,
+          images: images.filter((i): i is HTMLImageElement => !!i && i.naturalWidth >= 300 && i.naturalHeight >= 150),
+        });
+        setLooks(next.themeColor ? [{ name: "Brand", bg: "#12121f", accent: next.themeColor }, ...baseLooks] : baseLooks);
+        setLook(0);
+      }
+      setSite(next);
+      setAd(data.ad);
+      setMadeWith(`${tone}|${audience}`);
+      setStep("result");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      setStep(before === "result" ? "result" : "input");
+    } finally {
+      clearInterval(timer);
     }
   };
 
-  const handleRegenerate = () => {
-    const next = (activeAd + 1) % sampleAds.length;
-    setActiveAd(next);
-    setHeadline(sampleAds[next].headline);
-    setBody(sampleAds[next].body);
+  const handleExport = async () => {
+    if (!ad || !canvasRef.current) return;
+    setError("");
+    setExporting(0);
+    try {
+      const { blob, ext } = await recordAd(
+        canvasRef.current, seconds, (ctx, t) => drawFrame(ctx, t, ad, assets, looks[look], host), setExporting,
+      );
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `${host.replace(/[^a-z0-9]+/gi, "-")}-ad-${seconds}s.${ext}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The video could not be made. Please try again.");
+    } finally {
+      setExporting(-1);
+    }
   };
 
-  const currentAd = sampleAds[activeAd];
+  const handleUpload = (kind: "logo" | "image") => async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const img = await loadImg(URL.createObjectURL(file));
+    if (!img) return setError("That file is not an image this browser can open.");
+    setError("");
+    setAssets((a) => (kind === "logo" ? { ...a, logo: img } : { ...a, images: [img, ...a.images].slice(0, 6) }));
+  };
+
+  const edit = (key: "businessName" | "headline" | "subheadline" | "cta") => (e: ChangeEvent<HTMLInputElement>) =>
+    setAd((a) => a && { ...a, [key]: e.target.value });
+
+  const busy = exporting >= 0;
+  const errorBox = error && (
+    <p role="alert" style={{ background: "#e9456020", border: "1px solid #e9456060", borderRadius: 10, padding: "12px 16px", fontSize: 14, margin: "16px 0" }}>{error}</p>
+  );
 
   return (
     <main style={{ minHeight: "100vh", background: "#050510", color: "#fff", fontFamily: "'Segoe UI', sans-serif" }}>
-
-      {/* Header */}
-      <header style={{ borderBottom: "1px solid #ffffff15", padding: isMobile ? "14px 16px" : "18px 40px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ width: 32, height: 32, background: "linear-gradient(135deg, #e94560, #f5a623)", borderRadius: 8 }} />
-          <span style={{ fontWeight: 700, fontSize: isMobile ? 17 : 20, letterSpacing: "-0.5px" }}>
-            AdForge <span style={{ color: "#e94560" }}>AI</span>
-          </span>
-        </div>
-        <span style={{ background: "#ffffff10", border: "1px solid #ffffff20", padding: "5px 12px", borderRadius: 20, fontSize: 12, color: "#aaa" }}>
-          Prototype v0.1
-        </span>
+      <header style={{ borderBottom: "1px solid #ffffff15", padding: "16px 24px", display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ width: 32, height: 32, background: "linear-gradient(135deg, #e94560, #f5a623)", borderRadius: 8 }} />
+        <span style={{ fontSize: 20, fontWeight: 700 }}>AdForge <span style={{ color: "#e94560" }}>AI</span></span>
+        <span style={{ marginLeft: "auto", background: "#ffffff10", border: "1px solid #ffffff20", borderRadius: 20, padding: "4px 12px", fontSize: 12, color: "#aaa" }}>Prototype v0.2</span>
       </header>
 
-      {/* INPUT STEP */}
       {step === "input" && (
-        <div style={{ maxWidth: 700, margin: "0 auto", padding: isMobile ? "48px 20px" : "80px 24px", textAlign: "center" }}>
-          <div style={{ display: "inline-block", background: "#e9456015", border: "1px solid #e9456030", borderRadius: 20, padding: "6px 16px", fontSize: 13, color: "#e94560", marginBottom: 20 }}>
-            AI-Powered Ad Creation
-          </div>
-          <h1 style={{ fontSize: isMobile ? 36 : 52, fontWeight: 800, lineHeight: 1.15, marginBottom: 16, letterSpacing: "-1.5px" }}>
-            Turn Any URL Into a<br />
-            <span style={{ background: "linear-gradient(90deg, #e94560, #f5a623)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
-              Professional Ad
-            </span>
+        <section style={{ maxWidth: 700, margin: "0 auto", padding: "80px 24px", textAlign: "center" }}>
+          <h1 style={{ fontSize: "clamp(32px, 6vw, 52px)", fontWeight: 800, lineHeight: 1.15, marginBottom: 20 }}>
+            Turn Any URL Into a<br /><span style={{ color: "#f0684f" }}>Video Ad</span>
           </h1>
-          <p style={{ color: "#888", fontSize: isMobile ? 15 : 18, marginBottom: 40, lineHeight: 1.6 }}>
-            Paste your website URL and watch AI generate stream-ready video ads in seconds. No design skills needed.
+          <p style={{ color: "#999", fontSize: 18, marginBottom: 36 }}>
+            Paste a website. The tool reads it, writes the ad and makes a video you can edit and download.
           </p>
-          <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 10, background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 8 }}>
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleGenerate()}
-              placeholder="https://yourwebsite.com"
-              style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "#fff", fontSize: 15, padding: "12px 16px" }}
-            />
-            <button onClick={handleGenerate}
-              style={{ background: "linear-gradient(135deg, #e94560, #c73652)", border: "none", borderRadius: 12, padding: isMobile ? "14px" : "14px 28px", color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer" }}>
+          <form onSubmit={(e) => { e.preventDefault(); void handleGenerate(); }}
+            style={{ display: "flex", flexWrap: "wrap", gap: 8, background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 8 }}>
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://yourwebsite.com" aria-label="Website address"
+              inputMode="url" autoCapitalize="none"
+              style={{ flex: "1 1 240px", background: "transparent", border: "none", padding: "14px 16px", color: "#fff", fontSize: 16 }} />
+            <button style={{ flex: "0 1 auto", background: "linear-gradient(135deg, #e94560, #c73652)", border: "none", borderRadius: 12, padding: "14px 28px", color: "#fff", fontWeight: 700, fontSize: 15, cursor: "pointer" }}>
               Generate Ad →
             </button>
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: isMobile ? 16 : 32, marginTop: 40 }}>
-            {["URL → Ad in 30s", "Full Editing", "Stream-Ready"].map((f) => (
-              <div key={f} style={{ display: "flex", alignItems: "center", gap: 8, color: "#666", fontSize: 13 }}>
-                <span style={{ color: "#e94560" }}>✓</span> {f}
-              </div>
-            ))}
-          </div>
-        </div>
+          </form>
+          {errorBox}
+        </section>
       )}
 
-      {/* LOADING STEP */}
       {step === "loading" && (
-        <div style={{ maxWidth: 500, margin: "0 auto", padding: "100px 24px", textAlign: "center" }}>
-          <div style={{ width: 64, height: 64, background: "linear-gradient(135deg, #e94560, #f5a623)", borderRadius: 16, margin: "0 auto 28px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 28 }}>⚡</div>
-          <h2 style={{ fontSize: 26, fontWeight: 700, marginBottom: 10 }}>Generating Your Ad...</h2>
-          <p style={{ color: "#666", marginBottom: 36, fontSize: 15 }}>
-            {progress < 30 ? "Scraping website content..." : progress < 60 ? "AI analyzing your brand..." : progress < 90 ? "Crafting ad copy..." : "Finalizing your ad..."}
-          </p>
+        <section style={{ maxWidth: 500, margin: "0 auto", padding: "100px 24px", textAlign: "center" }}>
+          <h2 style={{ fontSize: 26, fontWeight: 700, marginBottom: 10 }}>Making your ad...</h2>
+          <p style={{ color: "#999", marginBottom: 32 }}>{progress < 35 ? "Reading the website" : "Writing the ad"}</p>
           <div style={{ background: "#0d0d1a", borderRadius: 100, height: 8, overflow: "hidden" }}>
-            <div style={{ height: "100%", width: `${progress}%`, background: "linear-gradient(90deg, #e94560, #f5a623)", borderRadius: 100, transition: "width 0.5s ease" }} />
+            <div style={{ height: "100%", width: `${progress}%`, background: "linear-gradient(90deg, #e94560, #f5a623)", transition: "width 0.5s ease" }} />
           </div>
-          <p style={{ color: "#e94560", marginTop: 10, fontSize: 14, fontWeight: 600 }}>{progress}%</p>
-        </div>
+        </section>
       )}
 
-      {/* RESULT STEP */}
-      {step === "result" && (
-        <div style={{ maxWidth: 1200, margin: "0 auto", padding: isMobile ? "24px 16px" : "40px 24px", display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 400px", gap: isMobile ? 20 : 32 }}>
+      {step === "result" && ad && site && (
+        <section style={{ maxWidth: 1200, margin: "0 auto", padding: "24px 16px", display: "flex", flexWrap: "wrap", gap: 24, alignItems: "flex-start" }}>
+          <div style={{ flex: "1 1 560px", minWidth: 0 }}>
+            <canvas ref={canvasRef} width={W} height={H} aria-label="Video ad preview"
+              style={{ width: "100%", display: "block", borderRadius: 16, border: "1px solid #ffffff20" }} />
+            <p style={{ color: "#999", fontSize: 13, margin: "10px 2px" }}>
+              Read from {host}: {site.words} words, {site.images.length} {site.images.length === 1 ? "image" : "images"}{site.logo ? ", logo" : ""}. The downloaded video also has music.
+            </p>
+            {errorBox}
+            <button onClick={handleExport} disabled={busy}
+              style={{ width: "100%", background: "linear-gradient(135deg, #e94560, #c73652)", border: "none", borderRadius: 12, padding: 16, color: "#fff", fontWeight: 700, fontSize: 16, cursor: busy ? "wait" : "pointer" }}>
+              {busy ? `Recording video... ${exporting}%` : "Download Video Ad"}
+            </button>
+            {busy && <p style={{ color: "#999", fontSize: 13, marginTop: 8 }}>This takes {seconds} seconds. Keep this tab open.</p>}
 
-          {/* Ad Preview */}
-          <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-              <h2 style={{ fontSize: isMobile ? 18 : 22, fontWeight: 700 }}>Ad Preview</h2>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={() => setEditMode(!editMode)}
-                  style={{ background: editMode ? "#e94560" : "#ffffff15", border: `1px solid ${editMode ? "#e94560" : "#ffffff20"}`, borderRadius: 8, padding: "7px 14px", color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600 }}>
-                  {editMode ? "✓ Editing" : "✏️ Edit"}
-                </button>
-                <button onClick={handleRegenerate}
-                  style={{ background: "#ffffff10", border: "1px solid #ffffff20", borderRadius: 8, padding: "7px 14px", color: "#fff", cursor: "pointer", fontSize: 13 }}>
-                  🔁 Regenerate
-                </button>
-              </div>
-            </div>
-
-            <div style={{ background: currentAd.color, borderRadius: 20, overflow: "hidden", border: "1px solid #ffffff10" }}>
-              <div style={{ background: "#00000060", padding: "10px 16px", display: "flex", alignItems: "center", gap: 8, borderBottom: "1px solid #ffffff10" }}>
-                <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#e94560" }} />
-                <span style={{ fontSize: 11, color: "#ffffff80", letterSpacing: 1 }}>LIVE STREAM AD • {length.toUpperCase()}</span>
-                <span style={{ marginLeft: "auto", fontSize: 11, color: "#ffffff50" }}>Oracle Cloud OCI</span>
-              </div>
-              <div style={{ padding: isMobile ? "28px 20px" : "48px 40px" }}>
-                <div style={{ display: "inline-block", background: `${currentAd.accent}20`, border: `1px solid ${currentAd.accent}40`, borderRadius: 20, padding: "4px 14px", fontSize: 12, color: currentAd.accent, marginBottom: 16 }}>
-                  {audience} • {tone}
-                </div>
-                {editMode ? (
-                  <input value={headline} onChange={(e) => setHeadline(e.target.value)}
-                    style={{ display: "block", width: "100%", background: "#ffffff10", border: `1px solid ${currentAd.accent}`, borderRadius: 8, padding: "10px 14px", color: "#fff", fontSize: isMobile ? 20 : 28, fontWeight: 800, marginBottom: 12, outline: "none", boxSizing: "border-box" }} />
-                ) : (
-                  <h2 style={{ fontSize: isMobile ? 24 : 36, fontWeight: 800, lineHeight: 1.2, marginBottom: 10 }}>{headline || currentAd.headline}</h2>
-                )}
-                <p style={{ color: currentAd.accent, fontWeight: 600, marginBottom: 12, fontSize: 15 }}>{currentAd.subheadline}</p>
-                {editMode ? (
-                  <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3}
-                    style={{ display: "block", width: "100%", background: "#ffffff10", border: `1px solid ${currentAd.accent}`, borderRadius: 8, padding: "10px 14px", color: "#ccc", fontSize: 14, outline: "none", resize: "none", lineHeight: 1.6, boxSizing: "border-box" }} />
-                ) : (
-                  <p style={{ color: "#cccccc", fontSize: 15, lineHeight: 1.7, marginBottom: 24 }}>{body || currentAd.body}</p>
-                )}
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 24, flexWrap: "wrap" }}>
-                  <button style={{ background: currentAd.accent, border: "none", borderRadius: 10, padding: isMobile ? "12px 20px" : "14px 28px", color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
-                    {currentAd.cta}
-                  </button>
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", background: "#ffffff10", borderRadius: 8, padding: "8px 12px" }}>
-                    <span style={{ fontSize: 10, color: "#888" }}>QR Code</span>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4,6px)", gap: 1, marginTop: 4 }}>
-                      {Array(16).fill(0).map((_, i) => (
-                        <div key={i} style={{ width: 6, height: 6, background: [0,1,4,5,10,11,14,15].includes(i) ? "#fff" : "transparent" }} />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Variations */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginTop: 14 }}>
-              {sampleAds.map((ad, i) => (
-                <div key={i} onClick={() => { setActiveAd(i); setHeadline(ad.headline); setBody(ad.body); }}
-                  style={{ background: i === activeAd ? `${ad.accent}20` : "#0d0d1a", border: `1px solid ${i === activeAd ? ad.accent : "#ffffff15"}`, borderRadius: 12, padding: isMobile ? 10 : 14, cursor: "pointer" }}>
-                  <div style={{ width: 20, height: 4, background: ad.accent, borderRadius: 2, marginBottom: 8 }} />
-                  <p style={{ fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>{ad.headline.slice(0, 35)}...</p>
-                  <p style={{ fontSize: 11, color: "#555", marginTop: 6 }}>Variation {i + 1}</p>
-                </div>
+            <fieldset disabled={busy} style={{ ...card, marginTop: 16 }}>
+              <p style={label}>Edit the ad</p>
+              {([["businessName", "Business name"], ["headline", "Headline"], ["subheadline", "Supporting line"], ["cta", "Button"]] as const).map(([k, name]) => (
+                <label key={k} style={{ fontSize: 13, color: "#aaa" }}>{name}
+                  <input value={ad[k]} onChange={edit(k)} style={input} />
+                </label>
               ))}
-            </div>
+              {ad.points.map((p, i) => (
+                <label key={i} style={{ fontSize: 13, color: "#aaa" }}>Scene {i + 1}
+                  <input value={p} style={input}
+                    onChange={(e) => setAd({ ...ad, points: ad.points.map((x, j) => (j === i ? e.target.value : x)) })} />
+                </label>
+              ))}
+              <label style={{ fontSize: 13, color: "#aaa" }}>Caption to post with the video
+                <textarea value={ad.body} rows={3} onChange={(e) => setAd({ ...ad, body: e.target.value })} style={{ ...input, marginBottom: 0 }} />
+              </label>
+            </fieldset>
           </div>
 
-          {/* Edit Panel */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-
-            <div style={{ background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 18 }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>🎯 Tone</p>
+          <fieldset disabled={busy} style={{ flex: "1 1 300px", maxWidth: 420, minWidth: 0, border: "none", padding: 0, display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={card}>
+              <p style={label}>Ad length</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {tones.map((t) => (
-                  <button key={t} onClick={() => setTone(t)}
-                    style={{ background: tone === t ? "#e94560" : "#ffffff10", border: `1px solid ${tone === t ? "#e94560" : "#ffffff20"}`, borderRadius: 8, padding: "7px 14px", color: "#fff", cursor: "pointer", fontSize: 13 }}>
-                    {t}
+                {lengths.map((l) => <button key={l} aria-pressed={length === l} onClick={() => setLength(l)} style={chip(length === l)}>{l}</button>)}
+              </div>
+            </div>
+            <div style={card}>
+              <p style={label}>Colors</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {looks.map((l, i) => (
+                  <button key={l.name} aria-pressed={i === look} onClick={() => setLook(i)} style={{ ...chip(false), borderColor: i === look ? "#fff" : "#ffffff20" }}>
+                    <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: l.accent, marginRight: 8 }} />{l.name}
                   </button>
                 ))}
               </div>
             </div>
-
-            <div style={{ background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 18 }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>⏱ Ad Length</p>
-              <div style={{ display: "flex", gap: 8 }}>
-                {lengths.map((l) => (
-                  <button key={l} onClick={() => setLength(l)}
-                    style={{ flex: 1, background: length === l ? "#f5a623" : "#ffffff10", border: `1px solid ${length === l ? "#f5a623" : "#ffffff20"}`, borderRadius: 8, padding: "8px 4px", color: "#fff", cursor: "pointer", fontSize: isMobile ? 11 : 12, fontWeight: length === l ? 700 : 400 }}>
-                    {l}
-                  </button>
+            <div style={card}>
+              <p style={label}>Logo and images</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {(["logo", "image"] as const).map((k) => (
+                  <label key={k} style={chip(false)}>{k === "logo" ? "Upload logo" : "Add image"}
+                    <input type="file" accept="image/*" onChange={handleUpload(k)} style={{ display: "none" }} />
+                  </label>
                 ))}
+                {assets.logo && <button onClick={() => setAssets({ ...assets, logo: null })} style={chip(false)}>Remove logo</button>}
               </div>
+              {assets.images.length > 0 && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 12 }}>
+                  {assets.images.map((img, i) => (
+                    <button key={i} title="Remove this image" aria-label={`Remove image ${i + 1}`}
+                      onClick={() => setAssets({ ...assets, images: assets.images.filter((_, j) => j !== i) })}
+                      style={{ height: 56, borderRadius: 8, border: "1px solid #ffffff25", cursor: "pointer", color: "#fff", background: `linear-gradient(#0006, #0006), url("${img.src}") center / cover` }}>✕</button>
+                  ))}
+                </div>
+              )}
             </div>
-
-            <div style={{ background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 18 }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>👥 Target Audience</p>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {audiences.map((a) => (
-                  <button key={a} onClick={() => setAudience(a)}
-                    style={{ background: audience === a ? "#0f3460" : "#ffffff08", border: `1px solid ${audience === a ? "#e94560" : "#ffffff15"}`, borderRadius: 8, padding: "10px 14px", color: audience === a ? "#fff" : "#888", cursor: "pointer", fontSize: 13, textAlign: "left" }}>
-                    {audience === a ? "● " : "○ "}{a}
-                  </button>
-                ))}
+            <div style={card}>
+              <p style={label}>Rewrite the ad</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+                {tones.map((x) => <button key={x} aria-pressed={tone === x} onClick={() => setTone(x)} style={chip(tone === x)}>{x}</button>)}
               </div>
+              <select value={audience} onChange={(e) => setAudience(e.target.value)} aria-label="Target audience" style={{ ...input, background: "#1a1a2a" }}>
+                {audiences.map((a) => <option key={a}>{a}</option>)}
+              </select>
+              <button onClick={handleGenerate} style={{ ...chip(madeWith !== `${tone}|${audience}`), width: "100%", padding: 12, fontWeight: 600 }}>Regenerate with AI</button>
             </div>
-
-            <div style={{ background: "#0d0d1a", border: "1px solid #ffffff15", borderRadius: 16, padding: 18 }}>
-              <p style={{ fontWeight: 600, marginBottom: 12, fontSize: 15 }}>🖼️ Brand Assets</p>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <button style={{ background: "#ffffff08", border: "1px dashed #ffffff25", borderRadius: 8, padding: "14px 8px", color: "#666", cursor: "pointer", fontSize: 12, textAlign: "center" }}>
-                  + Upload Logo
-                </button>
-                <button style={{ background: "#ffffff08", border: "1px dashed #ffffff25", borderRadius: 8, padding: "14px 8px", color: "#666", cursor: "pointer", fontSize: 12, textAlign: "center" }}>
-                  + Add Image
-                </button>
-              </div>
-            </div>
-
-            <button style={{ background: "linear-gradient(135deg, #e94560, #c73652)", border: "none", borderRadius: 12, padding: "16px", color: "#fff", fontWeight: 700, fontSize: 16, cursor: "pointer" }}>
-              ✓ Approve & Export Ad
+            <button onClick={() => { setStep("input"); setUrl(""); setAd(null); setSite(null); setError(""); }}
+              style={{ background: "transparent", border: "1px solid #ffffff20", borderRadius: 12, padding: 12, color: "#aaa", cursor: "pointer", fontSize: 14 }}>
+              ← New website
             </button>
-            <button onClick={() => { setStep("input"); setUrl(""); setActiveAd(0); setEditMode(false); }}
-              style={{ background: "transparent", border: "1px solid #ffffff20", borderRadius: 12, padding: "12px", color: "#888", cursor: "pointer", fontSize: 14 }}>
-              ← Generate New Ad
-            </button>
-          </div>
-        </div>
+          </fieldset>
+        </section>
       )}
     </main>
   );
